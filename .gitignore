@@ -1,0 +1,13 @@
+# Made by the installers next to themselves
+UTMT_CLI/*
+!UTMT_CLI/README.txt
+install.log
+
+# Never commit game files
+*.win
+*.win.original
+*.win.new
+*.exe
+*.dll
+
+.DS_Store

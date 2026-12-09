@@ -1,0 +1,12 @@
+# Line ends: the Windows scripts need CR LF and the shell script LF, whatever
+# the checkout. The release zip is made with git archive, which applies these.
+*.bat  text eol=crlf
+*.ps1  text eol=crlf
+*.txt  text eol=crlf
+*.sh   text eol=lf
+*.csx  text eol=lf
+*.gml  text eol=lf
+*.json text eol=lf
+*.md   text eol=lf
+VERSION text eol=lf
+*.png  binary

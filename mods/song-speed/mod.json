@@ -1,0 +1,111 @@
+{
+  "id": "song-speed",
+  "name": "Song Speed",
+  "version": "1.0.0",
+  "enabled": true,
+  "description": "Adds a Song Speed row (35%-175%) to the Rhythm Play song panel. The song and its whole chart timeline play at that speed while notes keep their on-screen scroll speed. Away from 100% nothing of the play is recorded or uploaded (the panel says so); below 100% the score, Points and Battery are multiplied by the speed. The choice is not saved.",
+  "games": ["vivid/stasis 1.0.0 (offline)", "vivid/stasis 6.2.2.2 (Steam)"],
+
+  "flags": {
+    "precise_audio": { "function": "precise_audio_set_time" },
+    "offsets_scaled_by_game": { "code": "gml_Object_obj_note_rendering_Draw_0", "contains": "* cc.song_speed" },
+    "gml_note_mods": { "code": "gml_GlobalScript_NoteMods", "contains": "function NoteModsY(" }
+  },
+
+  "patches": [
+    { "script": "vsmod_song_speed", "file": "song_speed.gml" },
+
+    { "event": "o_songselect_newconfirm", "type": "BeginStep", "file": "panel_begin_step.gml" },
+    { "event": "o_songselect_newconfirm", "type": "DrawGUIBegin", "file": "panel_draw_gui_begin.gml" },
+    { "event": "cc", "type": "DrawEnd", "file": "conductor_draw_end.gml" },
+    { "event": "cc", "type": "RoomEnd", "file": "conductor_room_end.gml" },
+
+    { "code": "gml_GlobalScript_LoadSong", "edits": [
+      { "find": "function LoadSong(arg0, arg1)\n{", "insert_after": "vsmod_song_speed_before_load();" },
+      { "find": "stop_system_bgm();", "insert_before": "vsmod_song_speed_on_song_loaded();" }
+    ]},
+
+    { "code": "gml_Object_o_transitionsong_Alarm_0", "edits": [
+      { "find": "ini_write_real(\"profile\", \"has_seen_18reveal\", true);",
+        "replace": "if (vsmod_song_speed_start_records()) ini_write_real(\"profile\", \"has_seen_18reveal\", true);" }
+    ]},
+    { "code": "gml_Object_obj_memories_gimmick_Create_0", "edits": [
+      { "find": "if (variable_struct_get(global.profile_titles_map, global.selected_title).name == \"Sacrificial\")",
+        "replace": "if (variable_struct_get(global.profile_titles_map, global.selected_title).name == \"Sacrificial\" && vsmod_song_speed_start_records())" }
+    ]},
+    { "code": "gml_Object_cc_Step_1", "edits": [
+      { "find": "if (!global.multiphex_backstage_revealed && currentms >= 179598)",
+        "replace": "if (!global.multiphex_backstage_revealed && currentms >= 179598 && vsmod_song_speed_records())" }
+    ]},
+    { "code": "gml_GlobalScript_unlock_achievement", "edits": [
+      { "find": "function unlock_achievement(arg0)\n{", "insert_after": "if (vsmod_song_speed_blocks_unlocks()) return;" }
+    ]},
+    { "code": "gml_GlobalScript_unlock_profile_title", "edits": [
+      { "find": "function unlock_profile_title(arg0)\n{", "insert_after": "if (vsmod_song_speed_blocks_unlocks()) return;" }
+    ]},
+
+    { "code": "gml_GlobalScript_NoteMods", "when": "gml_note_mods", "edits": [
+      { "find": "function NoteModsX(arg0, arg1, arg2)\n{",
+        "replace": "function NoteModsX(arg0, arg1, arg2)\n{\n    arg0 /= global.vsmod_song_speed_active;" },
+      { "find": "function NoteModsY(arg0, arg1, arg2, arg3 = cc.mod_scrollspeed)\n{",
+        "replace": "function NoteModsY(arg0, arg1, arg2, arg3 = cc.mod_scrollspeed)\n{\n    arg0 /= global.vsmod_song_speed_active;" }
+    ]},
+
+    { "code": "gml_Object_obj_note_rendering_Draw_0", "when": "!gml_note_mods", "edits": [
+      { "find": "var distance = note.ms + visual_offset_ms;",
+        "replace": "var distance = (note.ms + visual_offset_ms) / global.vsmod_song_speed_active;" },
+      { "find": "NoteModsY(note.holdEnd + visual_offset_ms, i)",
+        "replace": "NoteModsY((note.holdEnd + visual_offset_ms) / global.vsmod_song_speed_active, i)" }
+    ]},
+    { "code": "gml_Object_obj_pressed_holds_Draw_0", "when": "!gml_note_mods", "edits": [
+      { "find": "var distance = note.ms + visual_offset_ms;",
+        "replace": "var distance = (note.ms + visual_offset_ms) / global.vsmod_song_speed_active;" },
+      { "find": "NoteModsY(note.holdEnd + visual_offset_ms, i)",
+        "replace": "NoteModsY((note.holdEnd + visual_offset_ms) / global.vsmod_song_speed_active, i)" }
+    ]},
+    { "code": "gml_Object_obj_noteNHHeal_Draw_0", "when": "!gml_note_mods", "edits": [
+      { "find": "NoteModsY((ms + ((global.op_timing_offset + global.op_visual_offset) * cc.song_speed)) - ((cc.mod_freeze == 0) ? cc.currentms : cc.mod_freeze))",
+        "replace": "NoteModsY(((ms + ((global.op_timing_offset + global.op_visual_offset) * cc.song_speed)) - ((cc.mod_freeze == 0) ? cc.currentms : cc.mod_freeze)) / global.vsmod_song_speed_active)" }
+    ]},
+    { "code": "gml_Object_obj_multigrode_gimmick_Draw_64", "when": "!gml_note_mods", "edits": [
+      { "find": "NoteModsY((prices_ms - cc.currentms) + ((global.op_timing_offset + global.op_visual_offset) * cc.song_speed))",
+        "replace": "NoteModsY(((prices_ms - cc.currentms) + ((global.op_timing_offset + global.op_visual_offset) * cc.song_speed)) / global.vsmod_song_speed_active)" }
+    ]},
+
+    { "code": "gml_Object_o_2023res_songwindow_Draw_64", "edits": [
+      { "find": "draw_sprite_stretched(o_2023results.jacket, current_time / 60, x + 2, y + 2, 100, 100);",
+        "insert_after": "vsmod_song_speed_draw_results();" }
+    ]},
+
+    { "code": "gml_Object_o_2023results_Create_0", "edits": [
+      { "find": "acc_score = global.currentscore;",
+        "replace": "vsmod_song_speed_on_results();\nvsmod_raw_acc_score = global.currentscore;\nacc_score = vsmod_song_speed_scale_score(global.currentscore);" },
+      { "find": "ex_score = global.gamescore;",
+        "replace": "ex_score = vsmod_song_speed_scale_score(global.gamescore);" },
+      { "find": "if (!global.op_autoplay)\n{\n    upload_chart_score(global.song_id_last, global.df_load, acc_score);",
+        "replace": "if (!global.op_autoplay && vsmod_song_speed_records())\n{\n    upload_chart_score(global.song_id_last, global.df_load, acc_score);" },
+      { "find": "create_rating_array();\nupload_score(\"rating\", round(global.rscore));",
+        "replace": "if (vsmod_song_speed_records())\n{\n    create_rating_array();\n    upload_score(\"rating\", round(global.rscore));\n}" },
+      { "find": "if (global.selected_title == \"ultimatum1\" && global.song_id_last == 177)",
+        "replace": "if (global.selected_title == \"ultimatum1\" && global.song_id_last == 177 && vsmod_song_speed_records())" },
+      { "find": "if (global.song_id_last == 199 && global.df_load == \"ENCORE\")",
+        "replace": "if (global.song_id_last == 199 && global.df_load == \"ENCORE\" && vsmod_song_speed_records())" },
+      { "find": "if (!global.song_shatter && array_contains(global.daily_boost_songs, global.song_id_last))",
+        "replace": "if (!global.song_shatter && array_contains(global.daily_boost_songs, global.song_id_last) && vsmod_song_speed_records())" },
+      { "find": "if (global.boundary_shatter)\n{\n    switch (global.song_id_last)",
+        "replace": "if (!vsmod_song_speed_records())\n{\n}\nelse if (global.boundary_shatter)\n{\n    switch (global.song_id_last)" },
+      { "find": "if (!global.op_autoplay && (!song_ended_early || (global.decrypt_mode.gauge && global.failed)))",
+        "replace": "if (!global.op_autoplay && vsmod_song_speed_records() && (!song_ended_early || (global.decrypt_mode.gauge && global.failed)))" },
+      { "find": "save_highscores();\nnh_results_checks();",
+        "replace": "if (vsmod_song_speed_records())\n{\n    save_highscores();\n    nh_results_checks();\n}" },
+      { "find": "var point_algorithm = max(0, (acc_score - 500000) / 2000);",
+        "replace": "var point_algorithm = max(0, (vsmod_raw_acc_score - 500000) / 2000);" },
+      { "find": "var ninety_bonus = max(0, (acc_score - 900000) / 5000);",
+        "replace": "var ninety_bonus = max(0, (vsmod_raw_acc_score - 900000) / 5000);" },
+      { "find": "var batt_algorithm = max(0, (acc_score - 500000) / 50000);",
+        "replace": "var batt_algorithm = max(0, (vsmod_raw_acc_score - 500000) / 50000);" },
+      { "find": "if (global.op_access_currencymultiplier > 0)",
+        "insert_before": ["final_points *= vsmod_song_speed_penalty();", "final_battery *= vsmod_song_speed_penalty();"] }
+    ]}
+  ]
+}
