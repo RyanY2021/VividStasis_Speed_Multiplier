@@ -6,12 +6,16 @@
 #   bash install.sh [game folder or its data.win]              install or update
 #   bash install.sh --uninstall [game folder or its data.win]  put the original back
 #
-# Options: --force applies the mods again when this release is already installed;
+# Options: --force applies the mods again when they are already installed;
 #          --yes answers yes to every question.
 #
 # Without a folder, the game is looked for in the Steam libraries. The game's own
-# data.win is kept as data.win.original, the mods are applied to it, and the
-# result becomes the new data.win. Saves are not touched.
+# data.win is kept as data.win.original, the mods in mods/ are applied to it, and
+# the result becomes the new data.win. Saves are not touched.
+#
+# Mods from another download (for example Break Skip) that are in the game now
+# are not in the new data.win unless their folder is in mods/ here: the
+# installer says so and asks before it goes on.
 #
 # The mods are applied with UndertaleModTool's command-line tool, version 0.9.2.0.
 # When it is not in UTMT_CLI/ yet, it is downloaded from its GitHub release and
@@ -20,6 +24,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RELEASE="$(tr -d ' \r\n' < "$HERE/VERSION")"
+# What the installer's notes in the game folder call this release. (Not the bare
+# version: another mod's installer must never take it for its own release.)
+RELEASE_ID="VividStasis_Speed_Multiplier $RELEASE"
 MODS_DIR="$HERE/mods"
 LOADER="$HERE/tools/mods/apply_mods.csx"
 CLI_DIR="$HERE/UTMT_CLI"
@@ -48,7 +55,7 @@ for arg in "$@"; do
         --uninstall) MODE=uninstall ;;
         --force) FORCE=1 ;;
         --yes) YES=1 ;;
-        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) die "unknown option: $arg (see: bash install.sh --help)" ;;
         *) GAME_ARG="$arg" ;;
     esac
@@ -68,6 +75,38 @@ sha256() {
 file_size() { stat -c %s "$1" 2> /dev/null || stat -f %z "$1"; }
 marker_get() { sed -n "s/^$1=//p" "$MARKER" 2> /dev/null | head -1; }
 game_running() { pgrep -fi 'vividstasis\.exe' > /dev/null 2>&1; }
+
+# The mods in mods/ that the loader applies (their mod.json says "enabled":
+# true), one "id version" per line, the way the loader and the notes in the game
+# folder name them.
+release_mods() {
+    local file id version
+    for file in "$MODS_DIR"/*/mod.json; do
+        [ -f "$file" ] || continue
+        grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' "$file" || continue
+        id="$(sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" | head -1)"
+        version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" | head -1)"
+        if [ -n "$id" ]; then printf '%s %s\n' "$id" "$version"; fi
+    done
+}
+# The mods the notes in the game folder say are in data.win, one "id version" per line.
+installed_mods() {
+    marker_get mods | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true
+}
+# has_line <lines> <line>: is <line> one of <lines>?
+has_line() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
+# other_mods <installed lines> <release lines>: the installed mods whose id is
+# not one of the release's, as "a 1.0, b 2.0".
+other_mods() {
+    local line ids out=""
+    ids="$(printf '%s\n' "$2" | cut -d' ' -f1)"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        if ! has_line "$ids" "${line%% *}"; then out="${out:+$out, }$line"; fi
+    done <<< "$1"
+    printf '%s' "$out"
+}
+join_lines() { printf '%s\n' "$1" | paste -sd, - | sed 's/,/, /g'; }
 
 # Steam library folders: Steam's own folder and those in its libraryfolders.vdf.
 steam_libraries() {
@@ -170,22 +209,40 @@ get_cli() {
 
 install_mods() {
     local data orig new cur src src_sha version status last size_src size_new mod_sha
+    local mine have others missing line
     find_game "$GAME_ARG"
     data="$GAME/data.win"
     orig="$GAME/data.win.original"
     new="$GAME/data.win.new"
     MARKER="$GAME/data.win.mods.txt"
+    mine="$(release_mods)"
+    [ -n "$mine" ] || die "there is no mod to install in $MODS_DIR"
     if game_running; then die "close the game first"; fi
     rm -f "$new"
     say "Checking the game files (this takes a moment)..."
     cur="$(sha256 "$data")"
     if [ -f "$MARKER" ] && [ "$(marker_get modded_sha256)" = "$cur" ]; then
-        # data.win is the file this installer made: start again from the original.
+        # data.win is a file an installer made: start again from the original.
         [ -f "$orig" ] || die "data.win has the mods, but data.win.original is missing. In Steam: Properties > Installed Files > Verify integrity of game files, then run this again."
-        if [ "$(marker_get release)" = "$RELEASE" ] && [ "$FORCE" = 0 ]; then
-            say "Release $RELEASE is already installed in $GAME."
+        have="$(installed_mods)"
+        missing=0
+        while IFS= read -r line; do
+            has_line "$have" "$line" || missing=1
+        done <<< "$mine"
+        if [ "$missing" = 0 ] && [ "$FORCE" = 0 ]; then
+            say "Already installed in $GAME: $(join_lines "$mine")."
             say "(bash install.sh --force applies it again.)"
             return
+        fi
+        others="$(other_mods "$have" "$mine")"
+        if [ -n "$others" ]; then
+            say ""
+            say "Also installed in the game: $others."
+            say "This installer only has the mods in its own mods folder, so going on removes"
+            say "the other one. To keep both, copy the other mod's folder (mods/<its id> in"
+            say "its own download) into $MODS_DIR"
+            say "and run this again."
+            ask "Install without $others? [y/N]" n || die "stopped; nothing was changed"
         fi
         src="$orig"
         src_sha="$(sha256 "$orig")"
@@ -210,7 +267,7 @@ install_mods() {
     status=0
     VS_MODS_DIR="$MODS_DIR" DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
         "$CLI" load "$src" -s "$LOADER" -o "$new" -f < /dev/null > "$LOG" 2>&1 || status=$?
-    last="$(grep '^\[mods\]' "$LOG" | tail -1 || true)"
+    last="$(grep '^\[mods\]' "$LOG" | tail -1 | tr -d '\r' || true)"
     if [ "$status" != 0 ] || [ "$last" != "[mods] OK" ] || [ ! -s "$new" ]; then
         rm -f "$new"
         grep '^\[mods\]' "$LOG" | tail -3 >&2 || true
@@ -230,18 +287,18 @@ install_mods() {
     mod_sha="$(sha256 "$data")"
     {
         echo "# Written by the installer of VividStasis_Speed_Multiplier: which data.win is the modded one."
-        echo "release=$RELEASE"
+        echo "release=$RELEASE_ID"
         echo "original_sha256=$src_sha"
         echo "modded_sha256=$mod_sha"
-        echo "mods=$(grep '^\[mods\] applied ' "$LOG" | sed 's/^\[mods\] applied //' | paste -sd, - | sed 's/,/, /g')"
+        echo "mods=$(grep '^\[mods\] applied ' "$LOG" | tr -d '\r' | sed 's/^\[mods\] applied //' | paste -sd, - | sed 's/,/, /g')"
     } > "$MARKER"
-    grep '^\[mods\] applied ' "$LOG" | sed 's/^\[mods\] applied /Installed: /'
+    grep '^\[mods\] applied ' "$LOG" | tr -d '\r' | sed 's/^\[mods\] applied /Installed: /'
     say "Done. Start the game as usual: Song Speed is in the Rhythm Play song panel, under Scroll Speed."
     say "To remove the mods: bash install.sh --uninstall"
 }
 
 uninstall_mods() {
-    local data orig
+    local data orig have others
     find_game "$GAME_ARG"
     data="$GAME/data.win"
     orig="$GAME/data.win.original"
@@ -257,8 +314,20 @@ uninstall_mods() {
     fi
     say "Checking the game files (this takes a moment)..."
     if [ -f "$MARKER" ] && [ "$(sha256 "$data")" = "$(marker_get modded_sha256)" ]; then
+        have="$(installed_mods)"
+        others="$(other_mods "$have" "$(release_mods)")"
+        if [ -n "$others" ]; then
+            say ""
+            say "Putting the game's own data.win back also removes: $others."
+            say "To keep that mod, run its own installer afterwards."
+            if ! ask "Remove all the mods? [y/N]" n; then
+                say "Nothing was changed."
+                return
+            fi
+        fi
         mv -f "$orig" "$data"
         rm -f "$MARKER"
+        if [ -n "$have" ]; then say "Removed: $(join_lines "$have")"; fi
         say "Done: data.win is the game's own again."
         return
     fi

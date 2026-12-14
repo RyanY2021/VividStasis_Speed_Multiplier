@@ -54,7 +54,7 @@ The details are in [mods/song-speed/README.md](mods/song-speed/README.md).
 
 ## Install on Windows
 
-1. Download `VividStasis_Speed_Multiplier-v1.0.0.zip` from
+1. Download `VividStasis_Speed_Multiplier-v1.0.1.zip` from
    [Releases](https://github.com/RyanY2021/VividStasis_Speed_Multiplier/releases)
    and unzip it anywhere (not inside the game folder).
 2. Close the game.
@@ -84,12 +84,33 @@ On a Steam Deck, switch to Desktop Mode first.
    If the game is not found in your Steam libraries, give its folder:
    `bash install.sh "/path/to/the game folder"`.
 
+## With Break Skip or another mod
+
+Each mod's installer builds the game's data file again from the game's own
+file, with the mods in its own `mods` folder. So installing one mod on its own
+replaces the other. This installer tells you when another mod is installed and
+asks before it goes on.
+
+To have Song Speed together with
+[Break Skip](https://github.com/RyanY2021/VividStasis_Break_Skip):
+
+1. Copy the folder `mods/break-skip` from the Break Skip download into the
+   `mods` folder of this download, next to `song-speed`.
+2. Run this installer. It installs both, and keeps both each time you run it
+   again.
+
+Installing Break Skip with its own installer afterwards would leave only Break
+Skip: run this installer again to get both back.
+
 ## Remove the mod
 
 - Windows: double-click `uninstall-windows.bat`.
 - Linux and Steam Deck: `bash install.sh --uninstall`.
 - Or in Steam: right-click vivid/stasis > Properties > Installed Files >
   **Verify integrity of game files**, which puts the game's own files back.
+
+This puts the game's own data file back, so it removes every installed mod
+(the uninstaller asks first if there is one it does not know).
 
 ## After a game update
 

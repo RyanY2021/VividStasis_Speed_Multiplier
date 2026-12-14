@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.1 (2026-12-14)
+
+Only the installers changed: Song Speed itself is still 1.0.0, so there is no
+need to install again if you only use Song Speed.
+
+- The installers no longer remove another mod without a word. If another mod
+  (for example [Break Skip](https://github.com/RyanY2021/VividStasis_Break_Skip))
+  is installed, they say so, explain how to keep both, and ask before
+  replacing it. The uninstaller asks before it removes a mod it does not
+  know.
+- "Already installed" now goes by the mods that are in the game, not by the
+  release number, so a mod folder you add to `mods` is installed the next
+  time you run the installer.
+
 ## 1.0.0 (2026-12-09)
 
 First release.

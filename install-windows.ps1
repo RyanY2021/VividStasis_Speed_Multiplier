@@ -4,14 +4,18 @@
 #   powershell -ExecutionPolicy Bypass -File install-windows.ps1 [-Uninstall] [-Force] ["game folder"]
 #
 # Without a folder, the game is looked for in the Steam libraries. The game's
-# own data.win is kept as data.win.original, the mods are applied to it, and
-# the result becomes the new data.win. Saves are not touched.
+# own data.win is kept as data.win.original, the mods in the mods folder are
+# applied to it, and the result becomes the new data.win. Saves are not touched.
+#
+# Mods from another download (for example Break Skip) that are in the game now
+# are not in the new data.win unless their folder is in the mods folder here:
+# the installer says so and asks before it goes on.
 #
 # The mods are applied with UndertaleModTool's command-line tool, version
 # 0.9.2.0. When it is not in the UTMT_CLI folder yet, it is downloaded from its
 # GitHub release and its SHA-256 is checked.
 #
-# -Force applies the mods again when this release is already installed.
+# -Force applies the mods again when they are already installed.
 
 param(
     [Parameter(Position = 0)][string]$GamePath = '',
@@ -22,6 +26,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
 $Release = (Get-Content -LiteralPath (Join-Path $Here 'VERSION') -TotalCount 1).Trim()
+# What the installer's notes in the game folder call this release. (Not the bare
+# version: another mod's installer must never take it for its own release.)
+$ReleaseId = 'VividStasis_Speed_Multiplier ' + $Release
 $ModsDir = Join-Path $Here 'mods'
 $Loader = Join-Path $Here 'tools\mods\apply_mods.csx'
 $CliDir = Join-Path $Here 'UTMT_CLI'
@@ -65,6 +72,37 @@ function Read-Marker([string]$Path) {
         }
     }
     return $info
+}
+
+# The mods in the mods folder that the loader applies (their mod.json says
+# "enabled": true), each as "id version", the way the loader and the notes in
+# the game folder name them.
+function Get-ReleaseMods {
+    $list = @()
+    foreach ($dir in Get-ChildItem -LiteralPath $ModsDir -Directory -ErrorAction SilentlyContinue) {
+        $json = Join-Path $dir.FullName 'mod.json'
+        if (-not (Test-Path -LiteralPath $json)) { continue }
+        $text = Get-Content -LiteralPath $json -Raw
+        if ($text -notmatch '"enabled"\s*:\s*true') { continue }
+        $id = ''
+        $version = ''
+        if ($text -match '"id"\s*:\s*"([^"]+)"') { $id = $Matches[1] }
+        if ($text -match '"version"\s*:\s*"([^"]+)"') { $version = $Matches[1] }
+        if ($id) { $list += ($id + ' ' + $version).Trim() }
+    }
+    return @($list)
+}
+
+# The mods the notes in the game folder say are in data.win: "id version" each.
+function Get-InstalledMods($Info) {
+    if (-not $Info['mods']) { return @() }
+    return @($Info['mods'] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+# Of $Installed, the mods whose id is not one of $Mine.
+function Get-OtherMods($Installed, $Mine) {
+    $ids = @($Mine | ForEach-Object { ($_ -split ' ')[0] })
+    return @($Installed | Where-Object { $ids -notcontains ($_ -split ' ')[0] })
 }
 
 # Steam library folders: Steam's own folder and those in its libraryfolders.vdf.
@@ -203,20 +241,34 @@ function Install-Mods {
     $orig = Join-Path $game 'data.win.original'
     $new = Join-Path $game 'data.win.new'
     $marker = Join-Path $game 'data.win.mods.txt'
+    $mine = @(Get-ReleaseMods)
+    if ($mine.Count -eq 0) { Fail ('There is no mod to install in ' + $ModsDir) }
     if (Test-GameRunning) { Fail 'Close the game first.' }
     if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force }
     Say 'Checking the game files (this takes a moment)...'
     $cur = Get-Sha256 $data
     $info = Read-Marker $marker
     if ($info['modded_sha256'] -and ($info['modded_sha256'] -eq $cur)) {
-        # data.win is the file this installer made: start again from the original.
+        # data.win is a file an installer made: start again from the original.
         if (-not (Test-Path -LiteralPath $orig)) {
             Fail 'data.win has the mods, but data.win.original is missing. In Steam: right-click vivid/stasis > Properties > Installed Files > Verify integrity of game files, then run this again.'
         }
-        if (($info['release'] -eq $Release) -and -not $Force) {
-            Say ('Release ' + $Release + ' is already installed in ' + $game + '.')
+        $installed = @(Get-InstalledMods $info)
+        $missing = @($mine | Where-Object { $installed -notcontains $_ })
+        if (($missing.Count -eq 0) -and -not $Force) {
+            Say ('Already installed in ' + $game + ': ' + ($mine -join ', ') + '.')
             Say '(install-windows.ps1 -Force applies it again.)'
             return
+        }
+        $others = @(Get-OtherMods $installed $mine)
+        if ($others.Count -gt 0) {
+            Say ''
+            Say ('Also installed in the game: ' + ($others -join ', ') + '.')
+            Say 'This installer only has the mods in its own mods folder, so going on removes'
+            Say 'the other one. To keep both, copy the other mod''s folder (mods\<its id> in'
+            Say ('its own download) into ' + $ModsDir)
+            Say 'and run this again.'
+            if (-not (Ask ('Install without ' + ($others -join ', ') + '? [y/N]') $false)) { Fail 'Stopped. Nothing was changed.' }
         }
         $src = $orig
         $srcSha = Get-Sha256 $orig
@@ -266,7 +318,7 @@ function Install-Mods {
     $applied = @($modsLines | Where-Object { $_ -match '^\[mods\] applied ' } | ForEach-Object { $_.Substring(15).Trim() })
     Set-Content -LiteralPath $marker -Encoding ASCII -Value @(
         '# Written by the installer of VividStasis_Speed_Multiplier: which data.win is the modded one.',
-        ('release=' + $Release),
+        ('release=' + $ReleaseId),
         ('original_sha256=' + $srcSha),
         ('modded_sha256=' + $modSha),
         ('mods=' + ($applied -join ', '))
@@ -294,9 +346,21 @@ function Uninstall-Mods {
     Say 'Checking the game files (this takes a moment)...'
     $info = Read-Marker $marker
     if ($info['modded_sha256'] -and ((Get-Sha256 $data) -eq $info['modded_sha256'])) {
+        $installed = @(Get-InstalledMods $info)
+        $others = @(Get-OtherMods $installed @(Get-ReleaseMods))
+        if ($others.Count -gt 0) {
+            Say ''
+            Say ("Putting the game's own data.win back also removes: " + ($others -join ', ') + '.')
+            Say "To keep that mod, run its own installer afterwards."
+            if (-not (Ask 'Remove all the mods? [y/N]' $false)) {
+                Say 'Nothing was changed.'
+                return
+            }
+        }
         Remove-Item -LiteralPath $data -Force
         Move-Item -LiteralPath $orig -Destination $data
         Remove-Item -LiteralPath $marker -Force
+        if ($installed.Count -gt 0) { Say ('Removed: ' + ($installed -join ', ')) }
         Say "Done: data.win is the game's own again."
         return
     }
